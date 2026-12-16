@@ -3,10 +3,10 @@ import os
 import fastmcp
 from fastmcp.tools.function_tool import FunctionTool
 from mcp.types import ToolAnnotations
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import Headers
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, Response
-from starlette.types import ASGIApp
+from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from golinks_mcp.tools.audit_log import AuditLogListOutput, get_audit_logs
 from golinks_mcp.tools.collections import CollectionsListOutput, search_collections
@@ -141,22 +141,44 @@ mcp.add_tool(
 )
 
 
-class RequireBearerOnMCP(BaseHTTPMiddleware):
-    """Return 401 + WWW-Authenticate on /mcp when no Bearer token is present.
+MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024
 
-    Without this, MCP clients (e.g. Claude) skip OAuth discovery and treat the
-    connector as unauthenticated.
+
+class _RequestBodyTooLarge(Exception):
+    pass
+
+
+class RequireBearerOnMCP:
+    """Return 401 + WWW-Authenticate on /mcp when no Bearer token is present,
+    and refuse request bodies larger than ``max_body_bytes`` with 413.
+
+    Without the 401, MCP clients (e.g. Claude) skip OAuth discovery and treat
+    the connector as unauthenticated. The size limit is enforced while the body
+    is streamed in, because downstream handlers buffer the whole body before
+    parsing it.
     """
 
-    def __init__(self, app: ASGIApp, resource_metadata_url: str) -> None:
-        super().__init__(app)
+    def __init__(
+        self,
+        app: ASGIApp,
+        resource_metadata_url: str,
+        max_body_bytes: int = MAX_REQUEST_BODY_BYTES,
+    ) -> None:
+        self.app = app
         self._resource_metadata_url = resource_metadata_url
+        self._max_body_bytes = max_body_bytes
 
-    async def dispatch(self, request: Request, call_next) -> Response:
-        if request.url.path == "/mcp":
-            auth = request.headers.get("authorization", "")
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = Headers(scope=scope)
+
+        if scope["path"] == "/mcp":
+            auth = headers.get("authorization", "")
             if not auth.lower().startswith("bearer "):
-                return JSONResponse(
+                response = JSONResponse(
                     {"error": "unauthorized"},
                     status_code=401,
                     headers={
@@ -166,7 +188,65 @@ class RequireBearerOnMCP(BaseHTTPMiddleware):
                         )
                     },
                 )
-        return await call_next(request)
+                await response(scope, receive, send)
+                return
+
+        content_lengths = headers.getlist("content-length")
+        if content_lengths:
+            try:
+                declared = {int(value) for value in content_lengths}
+            except ValueError:
+                declared = None
+            if declared is None or len(declared) != 1 or min(declared) < 0:
+                await PlainTextResponse("Invalid Content-Length", status_code=400)(
+                    scope, receive, send
+                )
+                return
+            if declared.pop() > self._max_body_bytes:
+                await self._too_large(scope, receive, send)
+                return
+
+        received = 0
+        response_started = False
+        refused = False
+
+        async def limited_receive() -> Message:
+            nonlocal received, refused
+            if refused:
+                raise _RequestBodyTooLarge()
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self._max_body_bytes:
+                    refused = True
+                    if not response_started:
+                        await self._too_large(scope, receive, send)
+                    raise _RequestBodyTooLarge()
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if refused:
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except Exception:
+            # The 413 has already been sent; inner handlers may re-raise the
+            # refusal wrapped (e.g. in an ExceptionGroup), so don't surface it.
+            if not refused:
+                raise
+
+    async def _too_large(self, scope: Scope, receive: Receive, send: Send) -> None:
+        response = PlainTextResponse(
+            "Request body too large",
+            status_code=413,
+            headers={"Connection": "close"},
+        )
+        await response(scope, receive, send)
 
 
 @mcp.custom_route("/health", methods=["GET"])
