@@ -25,6 +25,10 @@ def main() -> None:
             host=host,
             port=port,
             path="/mcp",
+            # Stateful mode keeps every session (and its server task) in memory
+            # with no idle expiry, so unauthenticated clients can exhaust memory.
+            # Tools only need the per-request Authorization header.
+            stateless_http=True,
             middleware=[
                 Middleware(
                     RequireBearerOnMCP,
