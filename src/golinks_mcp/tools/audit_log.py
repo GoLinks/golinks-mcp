@@ -6,10 +6,10 @@ from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field
 
 from golinks_mcp.client import (
+    api_request,
     external_params,
     format_timestamp,
     get_authorization_header,
-    http_client,
     iso_timestamp,
     raise_for_status,
 )
@@ -262,7 +262,8 @@ async def get_audit_logs(
     params = external_params(raw_params, tool="get_audit_logs")
 
     try:
-        response = await http_client.get(
+        response = await api_request(
+            "GET",
             "/admin/audit_log",
             params=params,
             headers={"Authorization": authorization},

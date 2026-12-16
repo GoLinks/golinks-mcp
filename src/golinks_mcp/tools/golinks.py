@@ -6,11 +6,11 @@ from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field
 
 from golinks_mcp.client import (
+    api_request,
     external_params,
     format_timestamp,
     get_authorization_header,
     golink_path,
-    http_client,
     iso_timestamp,
     raise_for_status,
 )
@@ -222,7 +222,8 @@ async def list_golinks(
     params = external_params(params, tool="list_golinks")
 
     try:
-        response = await http_client.get(
+        response = await api_request(
+            "GET",
             "/golinks",
             params=params,
             headers={"Authorization": authorization},
@@ -289,7 +290,8 @@ async def get_golink(
     params = external_params(raw_params, tool="get_golink")
 
     try:
-        response = await http_client.get(
+        response = await api_request(
+            "GET",
             "/golinks",
             params=params,
             headers={"Authorization": authorization},
@@ -405,7 +407,8 @@ async def create_golink(
     params = external_params(tool="create_golink")
 
     try:
-        response = await http_client.post(
+        response = await api_request(
+            "POST",
             "/golinks",
             data=data,
             params=params,

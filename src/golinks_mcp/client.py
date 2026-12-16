@@ -17,12 +17,17 @@ GOLINKS_EXTERNAL_REQUEST = (
     os.environ.get("GOLINKS_EXTERNAL_REQUEST", "").lower() == "true"
 )
 
-http_client = httpx.AsyncClient(
-    base_url=GOLINKS_API_URL,
-    timeout=30,
-)
-
 REQUEST_SOURCE = "mcp"
+
+
+async def api_request(method: str, path: str, **kwargs) -> httpx.Response:
+    """Send one request to the GoLinks API on a client private to this call.
+
+    The server proxies many callers with different bearer tokens. A shared client
+    would keep Set-Cookie values from one caller's response in its cookie jar and
+    send them with the next caller's request, so each call gets its own client."""
+    async with httpx.AsyncClient(base_url=GOLINKS_API_URL, timeout=30) as client:
+        return await client.request(method, path, **kwargs)
 
 
 def external_params(extra: dict | None = None, *, tool: str) -> dict:

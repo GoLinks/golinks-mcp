@@ -7,11 +7,11 @@ from pydantic import BaseModel, Field, field_validator
 
 from golinks_mcp.client import (
     SortOrder,
+    api_request,
     external_params,
     format_timestamp,
     get_authorization_header,
     golink_path,
-    http_client,
     iso_timestamp,
     parse_api_datetime,
     raise_for_status,
@@ -325,7 +325,8 @@ async def search_golinks(
     params = external_params(params, tool="search_golinks")
 
     try:
-        response = await http_client.get(
+        response = await api_request(
+            "GET",
             "/search.php",
             params=params,
             headers={"Authorization": authorization},

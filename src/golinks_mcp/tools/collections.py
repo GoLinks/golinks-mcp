@@ -7,10 +7,10 @@ from pydantic import BaseModel, Field
 
 from golinks_mcp.client import (
     SortOrder,
+    api_request,
     external_params,
     format_timestamp,
     get_authorization_header,
-    http_client,
     iso_timestamp,
     raise_for_status,
 )
@@ -234,7 +234,8 @@ async def search_collections(
     params = external_params(params, tool="search_collections")
 
     try:
-        response = await http_client.get(
+        response = await api_request(
+            "GET",
             "/search.php",
             params=params,
             headers={"Authorization": authorization},
